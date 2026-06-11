@@ -1,0 +1,17 @@
+{
+  "name": "quantum-vision",
+  "version": "1.0.0",
+  "description": "AI-Powered Detection System",
+  "main": "index.html",
+  "scripts": {
+    "start": "echo 'Open index.html in your browser to start the application'"
+  },
+  "keywords": [
+    "motion-capture",
+    "object-detection",
+    "ai",
+    "tensorflow"
+  ],
+  "author": "Quantum Vision Team",
+  "license": "MIT"
+}

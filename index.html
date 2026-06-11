@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quantum Vision: Detection with Gestures</title>
+    <style>
+        body {
+            font-family: 'Orbitron', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #0f0c29, #6761df, #24243e);
+            color: #ffffff;
+            overflow-x: hidden;
+        }
+        h1 {
+            text-shadow: 0 0 10px #00ffcc, 0 0 20px #00ffcc;
+            animation: glow 2s ease-in-out infinite alternate;
+        }
+        @keyframes glow {
+            from { text-shadow: 0 0 10px #00ffcc; }
+            to { text-shadow: 0 0 20px #00ffcc, 0 0 30px #00ffcc; }
+        }
+        #videoContainer {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            margin-bottom: 20px;
+            border: 2px solid #00ffcc;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.5);
+        }
+        #video {
+            width: 100%;
+            height: 100%;
+            filter: contrast(1.2) saturate(1.1);
+        }
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        #status {
+            font-size: 18px;
+            margin-bottom: 10px;
+            text-shadow: 0 0 5px #ffffff;
+        }
+        #detections {
+            width: 640px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid #00ffcc;
+            border-radius: 15px;
+            max-height: 200px;
+            overflow-y: auto;
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.3);
+        }
+        #capturedImages {
+            width: 640px;
+            margin-top: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+        #capturedImages img {
+            width: 150px;
+            height: 112px;
+            border: 2px solid #00ffcc;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            box-shadow: 0 0 10px rgba(0, 255, 204, 0.4);
+        }
+        #capturedImages img:hover {
+            transform: scale(1.1);
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.8);
+        }
+        button {
+            padding: 12px 25px;
+            font-size: 16px;
+            background: linear-gradient(45deg, #00ffcc, #37b8ea);
+            color: #000000;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 15px #00ffcc;
+            transition: all 0.3s ease;
+        }
+        button:hover {
+            box-shadow: 0 0 25px #00ffcc, 0 0 35px #ff00ff;
+            transform: scale(1.05);
+        }
+        #previewModal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            justify-content: center;
+            align-items: center;
+            animation: fadeIn 0.5s;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        #previewImg {
+            max-width: 80%;
+            max-height: 80%;
+            border: 5px solid #00ffcc;
+            border-radius: 15px;
+            box-shadow: 0 0 30px rgba(0, 255, 204, 0.7);
+        }
+        .close {
+            position: absolute;
+            top: 20px;
+            right: 40px;
+            color: #ffffff;
+            font-size: 40px;
+            cursor: pointer;
+            transition: color 0.3s;
+        }
+        .close:hover {
+            color: #ff00ff;
+        }
+        #particles {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: -1;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <canvas id="particles"></canvas>
+    <h1>Quantum Vision: Detection System</h1>
+    <p id="status">Initializing Neural Networks...</p>
+    <div id="videoContainer">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+    </div>
+    <button id="startButton">Activate System</button>
+    <div id="detections">
+        <h3>Neural Detections:</h3>
+        <ul id="detectionList"></ul>
+    </div>
+    <div id="capturedImages">
+        <h3>Captured Anomalies:</h3>
+    </div>
+
+    <div id="previewModal">
+        <span class="close">&times;</span>
+        <img id="previewImg">
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/posenet"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/hand-pose-detection"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/particles.js/2.0.0/particles.min.js"></script>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const status = document.getElementById('status');
+        const detectionList = document.getElementById('detectionList');
+        const capturedImages = document.getElementById('capturedImages');
+        const startButton = document.getElementById('startButton');
+        const previewModal = document.getElementById('previewModal');
+        const previewImg = document.getElementById('previewImg');
+        const closeModal = document.querySelector('.close');
+
+        let objectModel;
+        let poseModel;
+        let faceModel;
+        let handModel;
+        let isRunning = false;
+        let previousObjects = [];
+        let capturedImageData = [];
+        const MOVEMENT_THRESHOLD = 50;
+
+        async function loadModels() {
+            try {
+                status.textContent = 'Loading Object Detection Neural Net...';
+                objectModel = await cocoSsd.load();
+                status.textContent = 'Loading Pose Estimation Neural Net...';
+                poseModel = await posenet.load({
+                    architecture: 'MobileNetV1',
+                    outputStride: 16,
+                    inputResolution: { width: 640, height: 480 },
+                    multiplier: 0.75
+                });
+                status.textContent = 'Loading Face Recognition Neural Net...';
+                faceModel = await blazeface.load();
+                status.textContent = 'Loading Gesture Recognition Neural Net...';
+                const detectorConfig = {
+                    runtime: 'tfjs',
+                    modelType: 'full'
+                };
+                handModel = await handPoseDetection.createDetector(
+                    handPoseDetection.SupportedModels.MediaPipeHands,
+                    detectorConfig
+                );
+                status.textContent = 'All Systems Operational. Activate to Engage.';
+                startButton.disabled = false;
+            } catch (error) {
+                status.textContent = 'System Error: ' + error.message;
+            }
+        }
+
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                await video.play();
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                isRunning = true;
+                status.textContent = 'Quantum Scan Active...';
+                detectLoop();
+            } catch (error) {
+                status.textContent = 'Camera Access Denied: ' + error.message;
+            }
+        }
+
+        async function detectLoop() {
+            if (!isRunning) return;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const objects = await objectModel.detect(video);
+            checkObjectMovement(objects);
+            drawObjects(objects);
+
+            const faces = await faceModel.estimateFaces(video, false);
+            drawFaces(faces);
+
+            const pose = await poseModel.estimateSinglePose(video, { flipHorizontal: false });
+            drawPose(pose);
+
+            const hands = await handModel.estimateHands(video);
+            const gestures = detectGestures(hands);
+            drawHands(hands, gestures);
+
+            updateDetectionList(objects, pose, faces, gestures);
+
+            requestAnimationFrame(detectLoop);
+        }
+
+        function checkObjectMovement(currentObjects) {
+            currentObjects.forEach(curr => {
+                const [x, y] = curr.bbox;
+                let moved = false;
+                let closestMatch = null;
+                let minDistance = Infinity;
+
+                previousObjects.forEach(prev => {
+                    if (prev.class === curr.class) {
+                        const [px, py] = prev.bbox;
+                        const distance = Math.sqrt(Math.pow(x - px, 2) + Math.pow(y - py, 2));
+                        if (distance < minDistance) {
+                            minDistance = distance;
+                            closestMatch = prev;
+                        }
+                    }
+                });
+
+                if (closestMatch && minDistance > MOVEMENT_THRESHOLD) {
+                    moved = true;
+                }
+
+                if (moved || !closestMatch) {
+                    const tempCanvas = document.createElement('canvas');
+                    tempCanvas.width = video.videoWidth;
+                    tempCanvas.height = video.videoHeight;
+                    const tempCtx = tempCanvas.getContext('2d');
+                    tempCtx.drawImage(video, 0, 0);
+                    const imageData = tempCanvas.toDataURL('image/jpeg');
+                    capturedImageData.push({ image: imageData, class: curr.class });
+                    displayCapturedImage(imageData, curr.class);
+                }
+            });
+
+            previousObjects = [...currentObjects];
+        }
+
+        function displayCapturedImage(imageData, className) {
+            const img = document.createElement('img');
+            img.src = imageData;
+            img.alt = `Captured ${className}`;
+            img.title = `Captured ${className}`;
+            img.onclick = () => {
+                previewImg.src = imageData;
+                previewModal.style.display = 'flex';
+            };
+            capturedImages.appendChild(img);
+        }
+
+        function detectGestures(hands) {
+            const gestures = [];
+            hands.forEach(hand => {
+                const keypoints = hand.keypoints;
+                if (!keypoints) return;
+
+                // Simple gesture detection based on keypoint distances
+                const wrist = keypoints.find(k => k.name === 'wrist');
+                const indexTip = keypoints.find(k => k.name === 'index_finger_tip');
+                const thumbTip = keypoints.find(k => k.name === 'thumb_tip');
+                const middleTip = keypoints.find(k => k.name === 'middle_finger_tip');
+
+                if (!wrist || !indexTip || !thumbTip || !middleTip) return;
+
+                const distanceIndexToWrist = Math.sqrt(
+                    Math.pow(indexTip.x - wrist.x, 2) + Math.pow(indexTip.y - wrist.y, 2)
+                );
+                const distanceThumbToWrist = Math.sqrt(
+                    Math.pow(thumbTip.x - wrist.x, 2) + Math.pow(thumbTip.y - wrist.y, 2)
+                );
+                const distanceMiddleToWrist = Math.sqrt(
+                    Math.pow(middleTip.x - wrist.x, 2) + Math.pow(middleTip.y - wrist.y, 2)
+                );
+
+                let gesture = 'Unknown';
+                if (distanceIndexToWrist > 100 && distanceMiddleToWrist > 100 && distanceThumbToWrist < 50) {
+                    gesture = 'Pointing';
+                } else if (distanceIndexToWrist < 50 && distanceThumbToWrist < 50 && distanceMiddleToWrist < 50) {
+                    gesture = 'Fist';
+                } else if (distanceIndexToWrist > 100 && distanceThumbToWrist > 100 && distanceMiddleToWrist > 100) {
+                    gesture = 'Open Hand';
+                }
+
+                gestures.push({ hand, gesture });
+            });
+            return gestures;
+        }
+
+        function drawObjects(objects) {
+            objects.forEach(obj => {
+                const [x, y, width, height] = obj.bbox;
+                ctx.strokeStyle = '#FF00FF';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(x, y, width, height);
+                ctx.fillStyle = '#FF00FF';
+                ctx.font = 'bold 18px Orbitron';
+                ctx.fillText(`${obj.class} (${Math.round(obj.score * 100)}%)`, x, y - 10);
+            });
+        }
+
+        function drawFaces(faces) {
+            faces.forEach(face => {
+                const start = face.topLeft;
+                const end = face.bottomRight;
+                const size = [end[0] - start[0], end[1] - start[1]];
+                ctx.strokeStyle = '#00FFCC';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(start[0], start[1], size[0], size[1]);
+
+                face.landmarks.forEach(landmark => {
+                    ctx.beginPath();
+                    ctx.arc(landmark[0], landmark[1], 3, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#00FFCC';
+                    ctx.fill();
+                });
+            });
+        }
+
+        function drawPose(pose) {
+            const minPartConfidence = 0.5;
+            pose.keypoints.forEach(keypoint => {
+                if (keypoint.score > minPartConfidence) {
+                    ctx.beginPath();
+                    ctx.arc(keypoint.position.x, keypoint.position.y, 6, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#FF00FF';
+                    ctx.fill();
+                }
+            });
+
+            const adjacentKeyPoints = posenet.getAdjacentKeyPoints(pose.keypoints, minPartConfidence);
+            adjacentKeyPoints.forEach(keypoints => {
+                ctx.beginPath();
+                ctx.moveTo(keypoints[0].position.x, keypoints[0].position.y);
+                ctx.lineTo(keypoints[1].position.x, keypoints[1].position.y);
+                ctx.strokeStyle = '#FF00FF';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            });
+        }
+
+        function drawHands(hands, gestures) {
+            hands.forEach((hand, index) => {
+                const keypoints = hand.keypoints;
+                if (!keypoints) return;
+
+                // Draw hand landmarks
+                keypoints.forEach(point => {
+                    ctx.beginPath();
+                    ctx.arc(point.x, point.y, 4, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#FFFF00';
+                    ctx.fill();
+                });
+
+                // Draw hand connections
+                const connections = [
+                    [0, 1], [1, 2], [2, 3], [3, 4], // Thumb
+                    [5, 6], [6, 7], [7, 8], // Index
+                    [9, 10], [10, 11], [11, 12], // Middle
+                    [13, 14], [14, 15], [15, 16], // Ring
+                    [17, 18], [18, 19], [19, 20], // Pinky
+                    [0, 5], [0, 17] // Wrist to fingers
+                ];
+                connections.forEach(([i, j]) => {
+                    const p1 = keypoints[i];
+                    const p2 = keypoints[j];
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.strokeStyle = '#FFFF00';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                });
+
+                // Draw gesture label
+                const gesture = gestures.find(g => g.hand === hand)?.gesture || 'Unknown';
+                const wrist = keypoints.find(k => k.name === 'wrist');
+                if (wrist) {
+                    ctx.fillStyle = '#FFFF00';
+                    ctx.font = 'bold 16px Orbitron';
+                    ctx.fillText(gesture, wrist.x, wrist.y - 10);
+                }
+            });
+        }
+
+        function updateDetectionList(objects, pose, faces, gestures) {
+            detectionList.innerHTML = '';
+            objects.forEach(obj => {
+                const li = document.createElement('li');
+                li.textContent = `Object: ${obj.class} (Confidence: ${Math.round(obj.score * 100)}%)`;
+                detectionList.appendChild(li);
+            });
+
+            faces.forEach((face, index) => {
+                const li = document.createElement('li');
+                li.textContent = `Face ${index + 1} Detected (Confidence: ${Math.round(face.probability * 100)}%)`;
+                detectionList.appendChild(li);
+            });
+
+            const poseLi = document.createElement('li');
+            const keypointsCount = pose.keypoints.filter(k => k.score > 0.5).length;
+            poseLi.textContent = `Pose Detected with ${keypointsCount} keypoints (Score: ${Math.round(pose.score * 100)}%)`;
+            detectionList.appendChild(poseLi);
+
+            gestures.forEach((gesture, index) => {
+                const li = document.createElement('li');
+                li.textContent = `Gesture ${index + 1}: ${gesture.gesture} (Confidence: ${Math.round(gesture.hand.score * 100)}%)`;
+                detectionList.appendChild(li);
+            });
+        }
+
+        closeModal.onclick = () => { previewModal.style.display = 'none'; };
+        window.onclick = (event) => {
+            if (event.target === previewModal) {
+                previewModal.style.display = 'none';
+            }
+        };
+
+        particlesJS('particles', {
+            particles: {
+                number: { value: 120, density: { enable: true, value_area: 800 } },
+                color: { value: ['#00ffcc', '#ff00ff', '#ffffff', '#00ffff'] },
+                shape: { type: ['circle', 'triangle', 'star'], polygon: { nb_sides: 5 } },
+                opacity: { value: 0.7, random: true, anim: { enable: true, speed: 1.5, opacity_min: 0.2, sync: false } },
+                size: { value: 5, random: true, anim: { enable: true, speed: 3, size_min: 0.5, sync: false } },
+                line_linked: { enable: true, distance: 120, color: '#00ffcc', opacity: 0.5, width: 1.5 },
+                move: { 
+                    enable: true, 
+                    speed: 4, 
+                    direction: 'none', 
+                    random: true, 
+                    straight: false, 
+                    out_mode: 'out', 
+                    bounce: false,
+                    attract: { enable: true, rotateX: 800, rotateY: 1000 }
+                }
+            },
+            interactivity: {
+                detect_on: 'canvas',
+                events: { 
+                    onhover: { enable: true, mode: 'bubble' }, 
+                    onclick: { enable: true, mode: 'push' }, 
+                    resize: true 
+                },
+                modes: { 
+                    bubble: { distance: 200, size: 12, duration: 1.5, opacity: 0.9, speed: 2 },
+                    push: { particles_nb: 5 },
+                    repulse: { distance: 150, duration: 0.5 }
+                }
+            },
+            retina_detect: true
+        });
+
+        startButton.addEventListener('click', startCamera);
+        startButton.disabled = true;
+        loadModels();
+    </script>
+
+</body>
+</html>
